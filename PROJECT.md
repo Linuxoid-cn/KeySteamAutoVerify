@@ -16,7 +16,7 @@
 | 许可证 | MIT |
 | 语言 / 运行时 | Python 3.12，Windows x64（依赖 Win32 / UIA / PrintWindow） |
 | 打包 | PyInstaller **onedir**，产物 `dist\KeySteamAutoVerify\` |
-| 当前版本 | **v1.1.0**（记忆系统 + 离线回归；功能行为与 v1.0.3 一致） |
+| 当前版本 | **v1.1.1**（新增风控自动恢复与错误摘要；功能行为与 v1.0.3 一致） |
 | 发布产物 | Release `v1.0.3`：`KeySteamAutoVerify-v1.0.3-win-x64.zip`（约 80 MB，含 SHA256） |
 | 代码基线 | 见 `git log -1`（v1.1.0 记忆系统提交后以该提交为准） |
 | 目标用户 | 自己 + 少量 Windows 用户；单机、单账号、无需服务端 |
@@ -76,6 +76,9 @@ KeySteam 开机弹「KeySteam 验证」窗口，人工流程是：
 - [x] explorer 间接启动，修掉 KeySteam 误加载我们 `_internal` 的 DLL 依赖
 - [x] Release v1.0.3 发布，v1.0.0 已标记过时
 - [x] **长期记忆系统**（本文件集 + `tests/` + `tools/check-clean.ps1`）
+- [x] **风控自动恢复**：挑战页单独成类，命中后刷新浏览器登录态并重试一次；
+      错误只报 `code/message`；登录态按域净化（去掉 Bing 等无关 cookie）；
+      登录后补抓 `acw_sc__v2`/`__puus`/`tfstk`（`tests/test_quark_resilience.py` 7 项）
 
 正在进行 / 下一步优先级见 `TODO.md`。
 

@@ -164,8 +164,21 @@ def get_code(share_url: str, cookies_path: str, cfg: dict) -> str:
     fetch = dict(base_folder=cfg.get("quark_save_dir") or "",
                  cleanup=bool(cfg.get("quark_cleanup", True)))
 
+    def _on_challenge():
+        """夸克风控：刷新浏览器登录态后由 fetch_code_zip 自己重试一次。"""
+        cui.warn("夸克要求人机验证（风控），正在刷新浏览器登录态…")
+        got = browser_login_cdp.refresh_session(
+            cookies_path,
+            timeout=float(cfg.get("login_wait_seconds", 300)),
+            log=cui.info,
+            preferred=cfg.get("browser_preference", "auto"))
+        if got:
+            cui.ok(f"已刷新登录态（{len(got)} 项），重新取码")
+        return got or None
+
     try:
-        fname, blob = qc.fetch_code_zip(share_url, lambda m: None, **fetch)
+        fname, blob = qc.fetch_code_zip(share_url, lambda m: None,
+                                        on_challenge=_on_challenge, **fetch)
     except quark.QuarkError as e:
         msg = str(e)
         cui.err(f"下载失败：{msg}")
@@ -179,7 +192,9 @@ def get_code(share_url: str, cookies_path: str, cfg: dict) -> str:
                 preferred=cfg.get("browser_preference", "auto"))
             if got:
                 qc = quark.Quark(got)
-                fname, blob = qc.fetch_code_zip(share_url, lambda m: None, **fetch)
+                fname, blob = qc.fetch_code_zip(
+                    share_url, lambda m: None,
+                    on_challenge=_on_challenge, **fetch)
             else:
                 return ""
         else:

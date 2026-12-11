@@ -21,6 +21,7 @@
 | 011 | "界面就绪"与"弹窗出现"的判据 | 采纳 |
 | 012 | 建立长期记忆管理系统（本文件集） | 采纳 |
 | 013 | 旧登录模块（直读 cookie 数据库）保留不删 | 已弃用（改用 004） |
+| 014 | 风控单独成类 + 登录态净化 + 换 cookie 重试一次 | 采纳 |
 
 ---
 
@@ -225,3 +226,42 @@
   同时 `browser_cookie.browser_userdata()` 对"浏览器是否在运行"的判断仍有参考价值。
 - **后果**：两套登录逻辑并存，阅读代码时容易混淆 —— **以 `browser_login_cdp.py` 为准**。
   若将来彻底不用，在 `CHANGELOG.md` 记录后再删。
+
+---
+
+## ADR-014 风控单独成类 + 登录态净化 + 换 cookie 重试一次
+
+- **日期**：2026-12-11
+- **状态**：采纳
+- **背景**：用户实测反馈两件事：
+  1. 登录夸克网盘后，接口返回**风控挑战页**（整页 HTML / `acw_sc__v2`），
+     旧代码把它当成「响应不是 JSON」，提示"响应不是 JSON（HTTP 200）: <!doctype html>…"，无法指导用户；
+  2. 再次登录后，程序把**一整块 JSON**（几十 KB）原样打到屏幕上 —— 来自
+     `raise QuarkError(f"夸克接口错误 code={code}: {msg}")` 里的 `str(data)` 兜底。
+  另外发现导出的 `cookies.json` 有 49 个键，其中混着 Bing（`.MSA.Auth`、`SRCHHPGUSR`、`MUID`）
+  和 Cloudflare 的无关 cookie，且缺 `__puus` / `tfstk` —— 说明上次登录被风控打断，
+  只抓到半套登录态，API 侧更容易继续被判定为爬虫。
+- **决策**：
+  1. 新增 `quark.QuarkChallenge(QuarkError)`，风控与"登录过期"分开；
+     判定条件：响应以 `<` 开头（HTML），或正文含
+     `acw_sc__v2` / `__jsl_clearance` / `captcha` / `安全验证` 等标记。
+  2. 错误信息只用 `_brief(data)` 输出 `code=… message=…`（≤180 字符），
+     任何情况下都不把原始 payload 打屏。
+  3. `fetch_code_zip(on_challenge=...)`：命中风控时调用回调拿新 cookie
+     （上层接 `browser_login_cdp.refresh_session()`），`reset_cookies()` 换掉登录态后
+     **自动重试一次**；回调返回 None 或重试仍失败，才抛给上层走手动模式。
+  4. CDP 导出时按域过滤：只保留 `quark` / `uc.cn` / `ucweb`。
+  5. 登录检测到之后 `warm_seconds`（默认 4~6s）再抓一次，让页面 JS 把
+     `acw_sc__v2` / `tfstk` / `__puus` 写完。
+  6. 页面停在安全验证时明确提示用户去窗口里完成验证。
+- **理由**：风控是**可恢复**的瞬时状态，和"cookie 真的过期"处理方式不同；
+  浏览器里过一遍页面就能拿到挑战 cookie，比让用户重扫码成本低得多。
+  净化 cookie 既减少无关数据，也避免同名 cookie 干扰登录判定
+  （`requests` 的 `cookies.get()` 遇到同名多域会抛 `CookieConflictError`，取值需带 `domain=`）。
+- **后果**：
+  - `fetch_code_zip` 拆成外层（重试）与 `_fetch_code_zip_once`（单次），
+    改取码逻辑时两处都要看；
+  - `refresh_session()` 会短暂弹出一个浏览器窗口（通常几秒后自动关闭）；
+  - 风控若要求人工滑块，程序只能等待/提示，超时后回退手动下载模式（`open_browser_on_fail`）。
+- **验证**：`tests/test_quark_resilience.py`（7 项）+ 真实环境
+  `refresh_session` 后 27 个夸克域 cookie（含 `__puus`/`tfstk`），`list_dir` 12 项，`--clean-drive` 正常。

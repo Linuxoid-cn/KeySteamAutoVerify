@@ -59,6 +59,7 @@
 | 提示「验证码失效」 | 验证码包 20 分钟刷新；或该码已被别人使用 | 重跑一次；本项目已用唯一临时目录避免"自己拿到旧包" |
 | 二维码识别失败 | 窗口渲染空白（PrintWindow 偶发）或缩放异常 | 程序会自动刷新二维码重试；仍失败用 `--qr-only` 看诊断 |
 | `31001 require login` | 夸克登录态过期 | 重跑向导，重新扫码一次 |
+| 提示「夸克触发风控」 | 接口返回挑战页 / 人机验证 | 已自动 `refresh_session()` 换 cookie 重试一次；仍失败则回退手动下载模式（`open_browser_on_fail`） |
 | 返回 8 / 连不上界面 | UIA 控件树没就绪 | 程序已等到控件数 ≥ 20；必要时 `--probe` 看结构 |
 | 打包版控件数偏少 | comtypes 在冻结环境退化 | 自动切 `uia_ps` 后端（PowerShell + .NET） |
 | 提交被拒但码是对的 | 同一分享的码可能被并发使用 | 重新运行读取新码 |
@@ -66,6 +67,16 @@
 ---
 
 ## 已完成归档
+
+### v1.1.1 — 风控与错误可读性（2026-12-11）
+
+- [x] 风控单独成类 `quark.QuarkChallenge`（HTML / `acw_sc__v2` / `captcha` / `安全验证`）
+- [x] 接口错误只报 `code/message`（≤180 字符），不再把整块 JSON 打屏
+- [x] `fetch_code_zip(on_challenge=...)`：换新 cookie 自动重试一次，失败回退手动模式
+- [x] CDP 导出按域过滤（quark / uc.cn / ucweb），去掉 Bing 等无关 cookie
+- [x] 登录后 `warm_seconds` 补抓，补齐 `__puus` / `tfstk`
+- [x] 安全验证页提示用户完成验证
+- [x] `tests/test_quark_resilience.py`（7 项）；真实环境 `refresh_session` + `--clean-drive` 验证
 
 ### v1.1.0 — 长期记忆系统（2026-12-11）
 

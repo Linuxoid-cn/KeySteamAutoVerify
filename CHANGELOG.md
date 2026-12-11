@@ -5,6 +5,42 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.1] - 2026-12-11
+
+修掉「登录夸克后撞风控 / 再次登录只看到一大串 JSON」的问题。
+
+### 修复
+
+- **风控单独成类** `quark.QuarkChallenge`：返回整页 HTML，或正文里带
+  `acw_sc__v2` / `__jsl_clearance` / `captcha` / `安全验证` 等标记时，
+  直接判定为风控。原来这类响应会被当成「响应不是 JSON」，或者混在泛泛的接口错误里。
+- **命中风控自动恢复**：`fetch_code_zip(on_challenge=...)` 会调用
+  `browser_login_cdp.refresh_session()` —— 用同一个独立 profile 重新打开一次，
+  让页面 JS 把挑战 cookie 写好后再导出，换上新登录态**自动重试一次**；
+  仍失败才回退到手动下载模式。
+- **错误信息只说人话**：接口报错只打印 `code=… message=…`（截断到 180 字符），
+  不再把整块 JSON 打到屏幕上（原先 `str(data)` 会把几十 KB 响应原样抛出来，
+  这就是你看到的"一大串 json 代码"）。
+- **登录态净化**：CDP 导出时只保留 `quark` / `uc.cn` / `ucweb` 域的 cookie。
+  实测旧文件 49 个键里混着 Bing 的 `.MSA.Auth`、`SRCHHPGUSR`、`MUID`
+  和 Cloudflare 的无关 cookie，既没用又干扰登录判定。
+- **登录后补抓一次**：检测到登录态后再等 4~6 秒重新取一次 cookie
+  （`warm_seconds`），让风控 cookie 写完。实测补齐了此前缺失的 `__puus`、`tfstk`。
+- **安全验证页有提示**：页面停在验证页时明确告诉你「请在窗口里完成验证」，
+  不再只是干等「等待登录中」。
+
+### 验证
+
+- `python tests/run_all.py` → **18 项全通过**
+  （新增 `tests/test_quark_resilience.py` 7 项：HTML/标记风控识别、
+  大 JSON 摘要、风控后换 cookie 只重试一次、无回调时不吞异常、
+  域名过滤、`_brief` 不倾倒 payload）
+- 真实环境：用备份 cookies 走一次 `refresh_session` → 27 个夸克域 cookie
+  （含 `__puus` / `tfstk`），随后 `list_dir` 返回 12 项、`--clean-drive` 正常
+
+---
+
+
 ## [1.1.0] - 2026-12-11
 
 给项目装上「长期记忆」：换新会话也能立刻拿到完整上下文，不用重新讲一遍。

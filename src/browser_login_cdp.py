@@ -222,8 +222,19 @@ def _cdp_list(port: int) -> list[dict]:
         return []
 
 
+def _is_quark_domain(domain: str) -> bool:
+    d = (domain or "").lower()
+    return any(x in d for x in ("quark", "uc.cn", "ucweb"))
+
+
 def _cdp_cookies(port: int) -> dict:
-    """通过 CDP 取全部 cookie -> {name: value}（优先 quark/uc 域）。"""
+    """通过 CDP 取 cookie -> {name: value}。
+
+    只保留夸克 / UC 域的 cookie。
+    原因：独立 profile 里常混进搜索引擎（Bing 的 `.MSA.Auth`、`SRCHHPGUSR`）
+    和 Cloudflare 之类无关 cookie，写进 cookies.json 既没用也会干扰登录判定
+    （曾经出现过 49 个键里一半是 Bing 的情况）。
+    """
     pages = [t for t in _cdp_list(port) if t.get("type") == "page"]
     if not pages:
         return {}
@@ -245,10 +256,12 @@ def _cdp_cookies(port: int) -> dict:
             if data.get("id") == msg_id:
                 cookies = (data.get("result") or {}).get("cookies") or []
                 out = {}
-                # 先收夸克/UC 的，再补其他的
+                # 先收夸克/UC 的（同名 cookie 以业务域为准）
                 for c in sorted(cookies,
-                                key=lambda x: 0 if ("quark" in x.get("domain", "")
-                                                    or "uc.cn" in x.get("domain", "")) else 1):
+                                key=lambda x: 0 if _is_quark_domain(x.get("domain", "")) else 1):
+                    dom = c.get("domain", "")
+                    if dom and not _is_quark_domain(dom):
+                        continue          # 丢掉 Bing / 其他站点
                     n = c.get("name")
                     if not n:
                         continue
@@ -260,6 +273,17 @@ def _cdp_cookies(port: int) -> dict:
             ws.close()
         except Exception:
             pass
+
+
+def _cdp_page(port: int) -> dict:
+    """当前活动页的 url / title（用于判断是不是停在安全验证页）。"""
+    for t in _cdp_list(port):
+        if t.get("type") == "page":
+            return {"url": t.get("url", ""), "title": t.get("title", "")}
+    return {}
+
+
+_CHALLENGE_TITLE_HINTS = ("安全验证", "人机验证", "captcha", "verify", "访问验证")
 
 
 def looks_logged_in(cookies: dict) -> bool:
@@ -280,10 +304,14 @@ def login_and_capture(cookies_path: str,
                       keep_open: bool = False,
                       log=print,
                       progress=None,
-                      preferred: str = "auto") -> dict | None:
+                      preferred: str = "auto",
+                      warm_seconds: float = 4.0) -> dict | None:
     """开独立 profile 的浏览器 → 用户登录 → CDP 导出 cookie → 存盘。
 
     preferred 决定用哪个浏览器（默认 auto = 系统默认浏览器优先）。
+    warm_seconds：检测到登录态后再多等几秒重新取一次 cookie，
+    让页面 JS 把风控挑战（acw_sc__v2 之类）的 cookie 也写进来 ——
+    否则导出的登录态在 API 侧容易被当成爬虫。
     """
     dname, dexe = default_browser()
     if dexe:
@@ -334,6 +362,7 @@ def login_and_capture(cookies_path: str,
     deadline = time.time() + timeout
     cookies: dict = {}
     last_note = 0.0
+    challenge_noted = False
     try:
         while time.time() < deadline:
             if proc.poll() is not None:
@@ -341,8 +370,25 @@ def login_and_capture(cookies_path: str,
                 break
             c = _cdp_cookies(port)
             if looks_logged_in(c):
+                if warm_seconds > 0:
+                    log(f"[浏览器] 已检测到登录态（{len(c)} 个 cookie），"
+                        f"等 {warm_seconds:g}s 让页面写完风控 cookie…")
+                    time.sleep(warm_seconds)
+                    c2 = _cdp_cookies(port)
+                    if c2:
+                        c.update(c2)
                 cookies = c
                 break
+
+            # 停在安全验证页时提示用户（否则会一直"等待登录中"）
+            if not challenge_noted:
+                page = _cdp_page(port)
+                blob = (page.get("title", "") + " " + page.get("url", ""))
+                if any(h.lower() in blob.lower() for h in _CHALLENGE_TITLE_HINTS):
+                    challenge_noted = True
+                    log("[浏览器] 页面停在安全验证 —— 请在窗口里完成验证，"
+                        "完成后再等一下就会自动继续")
+
             now = time.time()
             remain = int(deadline - now)
             if progress is not None:
@@ -379,6 +425,23 @@ def login_and_capture(cookies_path: str,
                 pass
 
     return cookies or None
+
+
+def refresh_session(cookies_path: str,
+                    url: str = "https://pan.quark.cn/",
+                    timeout: float = 120.0,
+                    log=print,
+                    preferred: str = "auto") -> dict | None:
+    """风控恢复：用同一个独立 profile 重新进一次，刷新并导出 cookie。
+
+    调用时机：`quark.QuarkChallenge`（挑战页 / 人机验证）——
+    浏览器会把 acw_sc__v2 之类的挑战 cookie 重新写好，
+    导出来换上去再试一次，通常就能过。
+    """
+    log("[浏览器] 刷新登录态（应对风控）…")
+    return login_and_capture(
+        cookies_path, url=url, timeout=timeout, keep_open=False,
+        log=log, preferred=preferred, warm_seconds=6.0)
 
 
 def save(path: str, cookies: dict, log=print) -> None:

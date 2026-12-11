@@ -51,6 +51,39 @@ class QuarkError(RuntimeError):
     pass
 
 
+class QuarkChallenge(QuarkError):
+    """夸克风控（挑战页 / 需要人机验证）。
+
+    单独成类，好在调用方区分处理：挑战类错误应当"刷新浏览器登录态后重试一次"，
+    而不是直接判定 cookies 失效。
+    """
+
+
+# 挑战页特征：命中任意一个就当作风控
+CHALLENGE_MARKERS = (
+    "acw_sc__v2", "__jsl_clearance", "__jsl_",
+    "captcha", "verify-container", "安全验证", "人机验证",
+)
+
+
+def _brief(data: Any, limit: int = 180) -> str:
+    """把可能巨大的 JSON 压成一句人话 —— 只留 code / message。
+
+    风控或接口异常时，服务端常回一整块 JSON（几十 KB），
+    直接 str(data) 打给用户既没用也刷屏（这就是"返回一大串 json"的来源）。
+    """
+    if not isinstance(data, dict):
+        return str(data)[:limit]
+    parts = []
+    for k in ("code", "errno", "status", "message", "msg", "error"):
+        v = data.get(k)
+        if isinstance(v, (str, int, float)) and str(v):
+            parts.append(f"{k}={str(v)[:limit // 2]}")
+    if not parts:
+        parts.append(f"keys={list(data.keys())[:8]}")
+    return " ".join(parts)[:limit]
+
+
 # ----------------------------------------------------------------- 链接解析
 def parse_share_url(url: str) -> tuple[str, str]:
     m = re.search(r"/(?:s|web/share)/([A-Za-z0-9]+)", url)
@@ -149,21 +182,31 @@ class Quark:
             raise QuarkError(f"网络请求失败: {e}") from e
 
         txt = r.text or ""
-        if "acw_sc__v2" in txt or txt.lstrip().startswith("<"):
-            raise QuarkError("夸克返回了风控挑战页（acw_sc__v2）。"
-                             "cookies 可能已过期，请在浏览器重新登录后重新导出。")
+        stripped = txt.lstrip()
+
+        # 1) 风控 / 挑战页：可能是一整页 HTML，也可能只是带挑战标记的片段
+        if stripped.startswith("<") or any(m in txt for m in CHALLENGE_MARKERS):
+            raise QuarkChallenge(
+                f"夸克触发风控（HTTP {r.status_code}，返回挑战页 / 人机验证）。"
+                "需要先刷新浏览器里的登录态，再重试。")
+
+        # 2) 不是 JSON（例如被网关换成纯文本）
         try:
             data = r.json()
         except Exception:
-            raise QuarkError(f"响应不是 JSON（HTTP {r.status_code}）: {txt[:200]}")
+            raise QuarkError(
+                f"响应不是 JSON（HTTP {r.status_code}）: {stripped[:120]}")
 
+        # 3) 业务错误 —— 只报 code/message，绝不整块 JSON 打屏
         code = data.get("code")
         if code not in (0, 200, None):
-            msg = data.get("message") or data.get("msg") or str(data)
+            brief = _brief(data)
             if code == 31001:
-                raise QuarkError("需要登录（31001 require login）。"
-                                 "请提供有效的 cookies.json。")
-            raise QuarkError(f"夸克接口错误 code={code}: {msg}")
+                raise QuarkError(f"需要登录（31001 require login）。{brief}")
+            raise QuarkError(f"夸克接口错误：{brief}")
+
+        if r.status_code >= 400:
+            raise QuarkError(f"夸克接口 HTTP {r.status_code}：{_brief(data)}")
         return data
 
     # ---------- 分享（匿名可用）----------
@@ -379,16 +422,51 @@ class Quark:
             "stoken": stoken,
         }
 
+    # ---------- cookie 热替换 ----------
+    def reset_cookies(self, cookies: dict) -> None:
+        """换成新的登录态（风控恢复后重试用）。"""
+        self.s.cookies.clear()
+        for k, v in (cookies or {}).items():
+            self.s.cookies.set(k, v, domain=".quark.cn")
+            self.s.cookies.set(k, v, domain=".uc.cn")
+        self.logged_in = bool(cookies)
+
     def fetch_code_zip(self, share_url: str, log=print, *,
                        base_folder: str = "KeySteam验证码",
                        cleanup: bool = True,
-                       keep_copy: bool = False) -> tuple[str, bytes]:
+                       keep_copy: bool = False,
+                       on_challenge=None) -> tuple[str, bytes]:
         """转存 + 下载验证码压缩包，返回 (文件名, 字节)。
 
         每次运行都用**全新临时目录**，拿到即删：
         验证码约 20 分钟换一次、文件名却不变，旧的"转存到根目录"做法
         第二次会命中上一次那份旧包 → 提交必然提示"验证码失效"。
+
+        on_challenge：命中风控（QuarkChallenge）时的回调，返回新的 cookie dict
+        就自动替换登录态并重试一次；返回 None 则把原异常抛给上层。
         """
+        try:
+            return self._fetch_code_zip_once(
+                share_url, log, base_folder=base_folder,
+                cleanup=cleanup, keep_copy=keep_copy)
+        except QuarkChallenge as e:
+            if on_challenge is None:
+                raise
+            log(f"[夸克] 触发风控：{e}")
+            log("[夸克] 正在刷新浏览器登录态，然后重试一次…")
+            fresh = on_challenge()
+            if not fresh:
+                raise
+            self.reset_cookies(fresh)
+            log(f"[夸克] 已换用新登录态（{len(fresh)} 个 cookie），重试")
+            return self._fetch_code_zip_once(
+                share_url, log, base_folder=base_folder,
+                cleanup=cleanup, keep_copy=keep_copy)
+
+    def _fetch_code_zip_once(self, share_url: str, log=print, *,
+                             base_folder: str = "KeySteam验证码",
+                             cleanup: bool = True,
+                             keep_copy: bool = False) -> tuple[str, bytes]:
         if not self.logged_in:
             raise QuarkError("下载验证码需要登录夸克，请提供 cookies.json")
 

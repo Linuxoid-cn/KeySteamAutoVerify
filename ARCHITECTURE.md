@@ -171,6 +171,7 @@ wait_for_gate(6s)                    # 防"刚启动还没画弹窗"被误判成
 |---|---|
 | 没有 `cookies.json` | 静默尝试从现有浏览器 profile 导出 → 不行就开 CDP 登录窗口 → 再不行转 `--manual` |
 | cookie 过期（`31001` / `acw_sc__v2`） | 抛 `QuarkError`，上层提示重新登录并重试一次 |
+| 风控挑战页 / 人机验证（`QuarkChallenge`） | `fetch_code_zip(on_challenge=...)` → `refresh_session()` 用独立 profile 重新过页面、导出含挑战 cookie 的登录态 → 换 cookie **重试一次**；仍失败回退手动模式 |
 | 取码失败 | 若 `open_browser_on_fail` 为真 → 打开分享页，等你手动下载后监视下载目录 |
 | 找不到二维码元素 | 刷新二维码重试 2 次，仍失败返回 3 并打印诊断 |
 | 没有验证弹窗 | 视为"票据有效"，直接返回 0（不是错误） |

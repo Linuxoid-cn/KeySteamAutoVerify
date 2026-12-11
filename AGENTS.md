@@ -60,8 +60,9 @@ KeySteamAutoVerify/
 │
 ├── tests/             # 离线回归测试（不联网、不碰真实账号）
 │   ├── run_all.py     # 一次性跑完全部测试
-│   ├── test_quark_flow.py    # mock 网盘：验证"每次拿新包 + 清理"
-│   └── test_locate.py        # 路径解析 / exe 探测
+│   ├── test_quark_flow.py        # mock 网盘：验证"每次拿新包 + 清理"
+│   ├── test_quark_resilience.py  # 风控识别 / 错误摘要 / 换 cookie 重试
+│   └── test_locate.py            # 路径解析 / exe 探测
 │
 ├── tools/
 │   └── check-clean.ps1      # 提交前扫描凭据泄漏（cookies/token/绝对路径）
@@ -120,6 +121,8 @@ KeySteamAutoVerify/
 - `quark.delete_items()` 的 body 只能是 `{"action_type":2,"filelist":[...],"exclude_fids":[]}`（ADR-005）。
 - 取码必须走「唯一临时目录 → 下载 → 立即删除」，不允许回退到根目录转存（ADR-005）。
 - `app.attach()` 的"就绪"判据：`gate_visible` 或 `qr` 或控件数 ≥ 20（ADR-011）。
+- 风控必须是 `QuarkChallenge` + `on_challenge` 重试路径，不许退化成"重新登录"或直接报错（ADR-014）。
+- CDP 导出 cookie 必须按域过滤（quark / uc.cn / ucweb），不许去取全量（ADR-014）。
 
 ---
 
@@ -225,7 +228,8 @@ python tests/run_all.py
 | 弹窗延迟 | 启动后 1~2 秒才画验证弹窗，立刻判断会误判"已解锁" | ADR-011 |
 | DLL 依赖 | 打包版直接 `Popen` 拉起 KeySteam → 它从我们的 `_internal` 加载 `VCRUNTIME140.dll`，既依赖我们又锁文件 | ADR-007 |
 | 浏览器抢占 | Chromium 运行中独占 cookie 数据库（WinError 32），只能走独立 profile + CDP | ADR-004 |
-| 风控页 | 夸克偶发返回 `acw_sc__v2` 挑战页 → cookie 大概率过期 | `quark.py` |
+| 风控页 | 夸克返回 `acw_sc__v2` / HTML / 人机验证 → 抛 `QuarkChallenge`，由 `on_challenge` 刷新登录态并重试一次（ADR-014）；错误只报 `code/message`，绝不整块 JSON 打屏 |
+| 登录态混入杂物 | 独立 profile 里会有 Bing（`.MSA.Auth`、`SRCHHPGUSR`）等无关 cookie；CDP 导出已按域过滤，别把这个过滤去掉 |
 
 ---
 

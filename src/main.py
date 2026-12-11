@@ -287,11 +287,25 @@ def run(args) -> int:
                 for k in ("kps", "puus", "p_uid", "b-user-id", "sid"):
                     log(f"   {k}: {'有' if k in cs else '无'}")
                 qc = quark.Quark(cs)
+
+                def _on_challenge():
+                    """风控：刷新浏览器登录态，交给 fetch_code_zip 自动重试一次。"""
+                    log("[夸克] 正在刷新浏览器登录态（应对人机验证）…")
+                    got = browser_login_cdp.refresh_session(
+                        cookies_path,
+                        timeout=float(cfg.get("login_wait_seconds", 300)),
+                        log=log,
+                        preferred=cfg.get("browser_preference", "auto"))
+                    if got:
+                        log(f"[夸克] 已刷新登录态（{len(got)} 个 cookie）")
+                    return got or None
+
                 fname, blob = qc.fetch_code_zip(
                     share_url, log,
                     base_folder=cfg.get("quark_save_dir") or "",
                     cleanup=bool(cfg.get("quark_cleanup", True)),
-                    keep_copy=getattr(args, "keep_code", False))
+                    keep_copy=getattr(args, "keep_code", False),
+                    on_challenge=_on_challenge)
                 info = code_extract.extract_codes(fname, blob, log)
                 code = code_extract.pick_code(info)
                 log(f"[提取] 6位={info['six'][:5]} 完整={info['full'][:3]}")
