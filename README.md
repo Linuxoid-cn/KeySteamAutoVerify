@@ -318,6 +318,32 @@ Users are responsible for complying with local laws and KeySteam's terms of use.
 
 ---
 
+## 项目文档 / Project docs
+
+这个仓库把「项目记忆」也存进版本库，方便开新会话（人或 AI）时不必重新讲一遍背景：
+
+| 文件 | 内容 |
+|---|---|
+| [AGENTS.md](AGENTS.md) | AI 开发规范：上下文读取顺序、编码规范、验证清单、提交规范、记忆维护规则 |
+| [PROJECT.md](PROJECT.md) | 项目定位、能力清单、外部约束、当前进度快照 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 技术架构：分层、数据流、超时与降级、打包布局 |
+| [TODO.md](TODO.md) | 任务清单：优先级、已知问题、已完成归档 |
+| [DECISIONS.md](DECISIONS.md) | ADR：每个「非显然」的技术选择及其代价（为什么每次新建临时目录、为什么用 explorer 启动……） |
+| [CHANGELOG.md](CHANGELOG.md) | 逐版本变更记录 |
+
+### 开发者命令
+
+```bash
+python tests/run_all.py                                   # 离线回归（不联网）
+python -m src.main --probe                                # 只看界面结构
+powershell -File tools/check-clean.ps1                     # 提交前扫描凭据泄漏
+powershell -File tools/check-clean.ps1 -IncludeHistory     # 连历史提交一起扫
+```
+
+改代码前请先读 [AGENTS.md](AGENTS.md) 第 1 节的上下文读取顺序；
+改动收尾时按第 8 节更新对应的记忆文件（漏更新视为未完成）。
+
+
 ## 更新日志 / Changelog
 
 见 [CHANGELOG.md](CHANGELOG.md)。

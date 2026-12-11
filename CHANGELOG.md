@@ -5,6 +5,41 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.0] - 2026-12-11
+
+给项目装上「长期记忆」：换新会话也能立刻拿到完整上下文，不用重新讲一遍。
+
+### 新增
+
+- **记忆文件集**（仓库根目录，AI 与人类共用）：
+  - `AGENTS.md` — 上下文读取顺序、编码规范、验证清单、提交规范、记忆维护规则、已知坑
+  - `PROJECT.md` — 项目定位、能力清单、外部约束、当前进度快照
+  - `ARCHITECTURE.md` — 分层、数据流、超时表、降级策略、打包布局
+  - `TODO.md` — 优先级任务、已知问题、已完成归档
+  - `DECISIONS.md` — ADR-001~013，记录每个"非显然"选择的原因与代价
+- **`tests/`**：把此前只在对话里做过的验证固化成离线回归
+  - `test_quark_flow.py`：mock 网盘，验证「根目录有同名旧包时仍拿到新包」、
+    连续两次运行都拿新包、删除接口契约（`filelist` 且不带 `current_dir_fid`）、
+    `cleanup=False` 保留现场、只清验证码包不误删其他文件
+  - `test_locate.py`：`DisplayIcon` 后缀清理、大小写不敏感查找、非 exe 拒绝、config 命中优先
+  - `run_all.py`：一条命令跑完（不联网、不读真实凭据）
+- **`tools/check-clean.ps1`**：提交前扫描凭据泄漏
+  （受保护文件是否被跟踪、真实 cookie 值、真实用户目录、GitHub token、私钥）
+- README 增加「项目文档」索引，指向上述文件
+
+### 变更
+
+- 目录结构明确为：`src/`（运行时代码）、`tests/`（离线回归）、`tools/`（开发脚本）、
+  根目录放记忆文件与打包脚本。
+
+### 验证
+
+- `python tests/run_all.py` → 11 项全通过
+- `tools/check-clean.ps1` → 干净；注入假 cookie/token/私钥/用户路径后 4 项全部命中并退出 1
+
+---
+
+
 ## [1.0.3] - 2026-11-27
 
 登录用的浏览器改成跟随系统默认。
